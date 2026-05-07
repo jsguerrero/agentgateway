@@ -232,6 +232,7 @@ fn setup_test_jwt() -> (Jwt, &'static str, &'static str, &'static str) {
 		Jwt {
 			mode: Mode::Strict,
 			providers: vec![provider],
+		bearer_header_name: None,
 		},
 		kid,
 		issuer,
@@ -329,6 +330,7 @@ pub async fn test_apply_strict_missing_token() {
 	let jwt = super::Jwt {
 		mode: super::Mode::Strict,
 		providers: vec![],
+		bearer_header_name: None,
 	};
 
 	// Minimal Request without Authorization header
@@ -348,6 +350,7 @@ pub async fn test_apply_permissive_no_token_ok() {
 	let jwt = Jwt {
 		mode: Mode::Permissive,
 		providers: base.providers.clone(),
+		bearer_header_name: None,
 	};
 	let mut req = crate::http::Request::new(crate::http::Body::empty());
 	let mut log = make_min_req_log();
@@ -363,6 +366,7 @@ pub async fn test_apply_permissive_invalid_token_ok_and_keeps_header() {
 	let jwt = Jwt {
 		mode: Mode::Permissive,
 		providers: base.providers.clone(),
+		bearer_header_name: None,
 	};
 	let mut req = crate::http::Request::new(crate::http::Body::empty());
 	req.headers_mut().insert(
@@ -391,6 +395,7 @@ pub async fn test_apply_permissive_valid_token_inserts_claims_and_removes_header
 	let jwt = Jwt {
 		mode: Mode::Permissive,
 		providers: base.providers.clone(),
+		bearer_header_name: None,
 	};
 	let now = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
@@ -421,6 +426,7 @@ pub async fn test_apply_optional_no_token_ok() {
 	let jwt = Jwt {
 		mode: Mode::Optional,
 		providers: base.providers.clone(),
+		bearer_header_name: None,
 	};
 	let mut req = crate::http::Request::new(crate::http::Body::empty());
 	let mut log = make_min_req_log();
@@ -436,6 +442,7 @@ pub async fn test_apply_optional_invalid_token_err() {
 	let jwt = Jwt {
 		mode: Mode::Optional,
 		providers: base.providers.clone(),
+		bearer_header_name: None,
 	};
 	let mut req = crate::http::Request::new(crate::http::Body::empty());
 	req.headers_mut().insert(
@@ -455,6 +462,7 @@ pub async fn test_apply_optional_valid_token_inserts_claims_and_removes_header()
 	let jwt = Jwt {
 		mode: Mode::Optional,
 		providers: base.providers.clone(),
+		bearer_header_name: None,
 	};
 	let now = SystemTime::now()
 		.duration_since(UNIX_EPOCH)
@@ -678,6 +686,7 @@ pub fn test_empty_required_claims_accepts_token_without_exp() {
 	let jwt = Jwt {
 		mode: Mode::Strict,
 		providers: vec![provider],
+		bearer_header_name: None,
 	};
 
 	let token = build_unsigned_token_without_exp(kid, issuer, aud);
@@ -736,6 +745,7 @@ pub fn test_default_required_claims_rejects_token_without_exp() {
 	let jwt = Jwt {
 		mode: Mode::Strict,
 		providers: vec![provider],
+		bearer_header_name: None,
 	};
 
 	let token = build_unsigned_token_without_exp(kid, issuer, aud);
@@ -792,6 +802,7 @@ pub fn test_empty_required_claims_still_rejects_expired_tokens() {
 	let jwt = Jwt {
 		mode: Mode::Strict,
 		providers: vec![provider],
+		bearer_header_name: None,
 	};
 
 	let token = build_unsigned_token_with_expired_exp(kid, issuer, aud);
@@ -848,6 +859,7 @@ pub fn test_required_claims_with_nbf_rejects_missing_nbf() {
 	let jwt = Jwt {
 		mode: Mode::Strict,
 		providers: vec![provider],
+		bearer_header_name: None,
 	};
 
 	// Token with exp but without nbf should be rejected when nbf is required

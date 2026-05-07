@@ -2181,6 +2181,8 @@ pub struct McpAuthentication {
 	pub resource_metadata: ResourceMetadata,
 	pub jwt_validator: Arc<crate::http::jwt::Jwt>,
 	pub mode: McpAuthenticationMode,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub bearer_header_name: Option<String>,
 }
 
 #[apply(schema_enum!)]
@@ -2222,6 +2224,12 @@ pub struct LocalMcpAuthentication {
 	pub mode: McpAuthenticationMode,
 	#[serde(default)]
 	pub jwt_validation_options: http::jwt::JWTValidationOptions,
+	/// Read the JWT from this HTTP header instead of `Authorization`.
+	/// The header value is treated as the raw JWT (no `Bearer ` prefix expected).
+	/// Useful when an upstream proxy (e.g., Pomerium MCP) strips `Authorization`
+	/// and exposes the JWT in a custom header (e.g., `X-Pomerium-Jwt-Assertion`).
+	#[serde(default)]
+	pub bearer_header_name: Option<String>,
 }
 
 impl LocalMcpAuthentication {
@@ -2250,6 +2258,7 @@ impl LocalMcpAuthentication {
 			audiences: Some(self.audiences.clone()),
 			jwks,
 			jwt_validation_options: self.jwt_validation_options.clone(),
+			bearer_header_name: self.bearer_header_name.clone(),
 		})
 	}
 
@@ -2267,6 +2276,7 @@ impl LocalMcpAuthentication {
 			resource_metadata: self.resource_metadata.clone(),
 			jwt_validator: Arc::new(jwt),
 			mode: self.mode,
+			bearer_header_name: self.bearer_header_name.clone(),
 		})
 	}
 }

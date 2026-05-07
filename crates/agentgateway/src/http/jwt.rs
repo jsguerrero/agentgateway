@@ -63,6 +63,11 @@ pub enum JwkError {
 pub struct Jwt {
 	mode: Mode,
 	providers: Vec<Provider>,
+	/// When set, read the bearer token from this HTTP header instead of `Authorization`.
+	/// The header value is treated as the raw JWT (no `Bearer ` prefix expected).
+	/// Useful when an upstream proxy strips `Authorization` and exposes the JWT in a
+	/// custom header (e.g., Pomerium's `X-Pomerium-Jwt-Assertion`).
+	bearer_header_name: Option<String>,
 }
 
 #[derive(Clone)]
@@ -81,10 +86,13 @@ impl serde::Serialize for Jwt {
 		pub struct Serde<'a> {
 			mode: Mode,
 			providers: &'a Vec<Provider>,
+			#[serde(skip_serializing_if = "Option::is_none")]
+			bearer_header_name: &'a Option<String>,
 		}
 		Serde {
 			mode: self.mode,
 			providers: &self.providers,
+			bearer_header_name: &self.bearer_header_name,
 		}
 		.serialize(serializer)
 	}
@@ -123,6 +131,8 @@ pub enum LocalJwtConfig {
 		#[serde(default)]
 		mode: Mode,
 		providers: Vec<ProviderConfig>,
+		#[serde(default)]
+		bearer_header_name: Option<String>,
 	},
 	#[serde(rename_all = "camelCase")]
 	Single {
@@ -133,6 +143,8 @@ pub enum LocalJwtConfig {
 		jwks: serdes::FileInlineOrRemote,
 		#[serde(default)]
 		jwt_validation_options: JWTValidationOptions,
+		#[serde(default)]
+		bearer_header_name: Option<String>,
 	},
 }
 
@@ -217,14 +229,19 @@ impl Default for JWTValidationOptions {
 
 impl LocalJwtConfig {
 	pub async fn try_into(self, client: Client) -> Result<Jwt, JwkError> {
-		let (mode, providers_cfg) = match self {
-			LocalJwtConfig::Multi { mode, providers } => (mode, providers),
+		let (mode, providers_cfg, bearer_header_name) = match self {
+			LocalJwtConfig::Multi {
+				mode,
+				providers,
+				bearer_header_name,
+			} => (mode, providers, bearer_header_name),
 			LocalJwtConfig::Single {
 				mode,
 				issuer,
 				audiences,
 				jwks,
 				jwt_validation_options,
+				bearer_header_name,
 			} => (
 				mode,
 				vec![ProviderConfig {
@@ -233,6 +250,7 @@ impl LocalJwtConfig {
 					jwks,
 					jwt_validation_options,
 				}],
+				bearer_header_name,
 			),
 		};
 
@@ -246,7 +264,11 @@ impl LocalJwtConfig {
 			let provider = Provider::from_jwks(jwks, pc.issuer, pc.audiences, pc.jwt_validation_options)?;
 			providers.push(provider);
 		}
-		Ok(Jwt { mode, providers })
+		Ok(Jwt {
+			mode,
+			providers,
+			bearer_header_name,
+		})
 	}
 }
 
@@ -338,7 +360,23 @@ impl Provider {
 
 impl Jwt {
 	pub fn from_providers(providers: Vec<Provider>, mode: Mode) -> Jwt {
-		Jwt { mode, providers }
+		Jwt {
+			mode,
+			providers,
+			bearer_header_name: None,
+		}
+	}
+
+	pub fn from_providers_with_header(
+		providers: Vec<Provider>,
+		mode: Mode,
+		bearer_header_name: Option<String>,
+	) -> Jwt {
+		Jwt {
+			mode,
+			providers,
+			bearer_header_name,
+		}
 	}
 }
 
@@ -395,18 +433,42 @@ impl Jwt {
 		log: Option<&mut RequestLog>,
 		req: &mut Request,
 	) -> Result<(), TokenError> {
-		let Ok(TypedHeader(Authorization(bearer))) = req
-			.extract_parts::<TypedHeader<Authorization<Bearer>>>()
-			.await
-		else {
-			// In strict mode, we require a token
-			if self.mode == Mode::Strict {
-				return Err(TokenError::Missing);
+		// If a custom bearer header is configured, read the raw JWT from there.
+		// Otherwise fall back to the standard `Authorization: Bearer <token>` header.
+		let token: String = if let Some(custom_header) = &self.bearer_header_name {
+			let header_name = match http::HeaderName::from_str(custom_header) {
+				Ok(h) => h,
+				Err(_) => {
+					if self.mode == Mode::Strict {
+						return Err(TokenError::Missing);
+					}
+					return Ok(());
+				},
+			};
+			match req.headers().get(&header_name).and_then(|v| v.to_str().ok()) {
+				Some(value) if !value.is_empty() => value.to_string(),
+				_ => {
+					if self.mode == Mode::Strict {
+						return Err(TokenError::Missing);
+					}
+					return Ok(());
+				},
 			}
-			// Otherwise with no, don't attempt to authenticate.
-			return Ok(());
+		} else {
+			let Ok(TypedHeader(Authorization(bearer))) = req
+				.extract_parts::<TypedHeader<Authorization<Bearer>>>()
+				.await
+			else {
+				// In strict mode, we require a token
+				if self.mode == Mode::Strict {
+					return Err(TokenError::Missing);
+				}
+				// Otherwise with no, don't attempt to authenticate.
+				return Ok(());
+			};
+			bearer.token().to_string()
 		};
-		let claims = match self.validate_claims(bearer.token()) {
+		let claims = match self.validate_claims(&token) {
 			Ok(claims) => claims,
 			Err(e) if self.mode == Mode::Permissive => {
 				debug!("token verification failed ({e}), continue due to permissive mode");
@@ -419,8 +481,14 @@ impl Jwt {
 		{
 			log.jwt_sub = Some(sub.to_string());
 		};
-		// Remove the token.
-		req.headers_mut().remove(http::header::AUTHORIZATION);
+		// Remove the token from whichever header it came from.
+		if let Some(custom_header) = &self.bearer_header_name {
+			if let Ok(name) = http::HeaderName::from_str(custom_header) {
+				req.headers_mut().remove(&name);
+			}
+		} else {
+			req.headers_mut().remove(http::header::AUTHORIZATION);
+		}
 		// Insert the claims into extensions so we can reference it later
 		req.extensions_mut().insert(claims);
 		Ok(())
